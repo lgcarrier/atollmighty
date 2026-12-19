@@ -1,4 +1,5 @@
-import { WORLD_HEIGHT } from './constants';
+import { toWorld, viewport } from './rendering/viewport';
+import { WaterLayer, type WaterState } from './rendering/water';
 import { AudioManager } from './AudioManager';
 import { EntityManager } from './EntityManager';
 import { InputManager } from './InputManager';
@@ -16,13 +17,15 @@ export class Engine {
   public readonly powers: PowerManager;
   public readonly input: InputManager;
   public readonly renderer: Renderer;
+  private readonly water: WaterLayer;
 
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private onHudChange: (snapshot: HudSnapshot) => void;
 
   private rafId: number | null = null;
-  private paceTimerId: number | null = null;
+  private needsRedraw = true;
+  private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   private destroyed = false;
   private lastTimeMs = 0;
   private elapsedSec = 0;
@@ -33,10 +36,11 @@ export class Engine {
   private trauma = 0;
 
   // Responsive virtual world coordinate mapping
-  private worldWidth = 1280;
-  private scale = 1;
-  private cssWidth = 1280;
-  private cssHeight = 720;
+  private view = viewport(1280, 720, 1);
+
+  private get worldWidth(): number {
+    return this.view.worldWidth;
+  }
 
   // Last emitted HUD hash to avoid 60Hz React re-renders
   private lastHudKey = '';
@@ -45,7 +49,8 @@ export class Engine {
   constructor(
     canvas: HTMLCanvasElement,
     initialMode: GameMode,
-    onHudChange: (snapshot: HudSnapshot) => void
+    onHudChange: (snapshot: HudSnapshot) => void,
+    onWaterChange: (state: WaterState) => void
   ) {
     this.canvas = canvas;
     const ctx = canvas.getContext('2d', { alpha: false });
@@ -95,6 +100,13 @@ export class Engine {
       this.particles
     );
 
+    this.water = new WaterLayer(
+      canvas,
+      () => {
+        this.needsRedraw = true;
+      },
+      onWaterChange
+    );
     this.updateCanvasMetrics();
     this.entities.reset(this.worldWidth);
     this.bindEvents();
@@ -114,17 +126,20 @@ export class Engine {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
-    if (this.paceTimerId !== null) {
-      window.clearTimeout(this.paceTimerId);
-      this.paceTimerId = null;
-    }
+    this.renderer.dispose();
+    this.water.dispose();
     this.unbindEvents();
     this.resizeObserver?.disconnect();
   }
 
+  public setEnhancedWater(enabled: boolean): void {
+    this.water.select(enabled ? 'webgpu' : 'canvas');
+  }
+
   public setMode(next: GameMode): void {
     this.mode = next;
-    this.input.reset();
+    this.needsRedraw = true;
+    this.input.reset(this.worldWidth / 2);
     this.powers.stopContinuousPowers();
     this.syncBodyState();
     this.emitHudSnapshot(true);
@@ -133,8 +148,10 @@ export class Engine {
   public setIsland(island: IslandType): void {
     if (this.island.currentIsland === island) return;
     this.island.loadIsland(island);
+    this.hitstopTimer = this.trauma = 0;
+    this.needsRedraw = true;
     this.particles.clear();
-    this.input.reset();
+    this.input.reset(this.worldWidth / 2);
     this.powers.stopContinuousPowers();
     this.entities.reset(this.worldWidth);
     this.audio.playPop();
@@ -146,8 +163,10 @@ export class Engine {
     this.island.sun.heatwave = false;
     this.island.sun.radius = this.island.sun.baseRadius;
     this.powers.zeroGravity = false;
+    this.hitstopTimer = this.trauma = 0;
+    this.needsRedraw = true;
     this.particles.clear();
-    this.input.reset();
+    this.input.reset(this.worldWidth / 2);
     this.powers.stopContinuousPowers();
     this.entities.reset(this.worldWidth);
     this.audio.playPop();
@@ -156,7 +175,7 @@ export class Engine {
 
   public setPower(power: PowerType): void {
     this.powers.setPower(power);
-    this.input.reset();
+    this.input.reset(this.worldWidth / 2);
     this.audio.playPop();
     this.emitHudSnapshot(true);
   }
@@ -193,40 +212,28 @@ export class Engine {
 
   private updateCanvasMetrics(): void {
     const parent = this.canvas.parentElement;
-    const width = Math.max(320, parent ? parent.clientWidth : window.innerWidth);
-    const height = Math.max(320, parent ? parent.clientHeight : window.innerHeight);
+    const width = Math.max(1, parent?.clientWidth || window.innerWidth);
+    const height = Math.max(1, parent?.clientHeight || window.innerHeight);
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-
-    this.cssWidth = width;
-    this.cssHeight = height;
+    const next = viewport(width, height, dpr);
+    if (next.worldWidth !== this.worldWidth) {
+      // Rotation changes the logical center, even though the island did not move.
+      const delta = (next.worldWidth - this.worldWidth) / 2;
+      this.input.reset(this.worldWidth / 2);
+      this.entities.recenter(delta, next.worldWidth / this.worldWidth);
+      this.island.oceanStrikeX += delta;
+      for (const p of this.particles.pool) if (p.active) p.x += delta;
+    }
+    this.view = next;
     this.canvas.width = Math.round(width * dpr);
     this.canvas.height = Math.round(height * dpr);
-
-    // Fill viewport cleanly with fixed logical height = 720 and adaptive worldWidth
-    this.scale = height / WORLD_HEIGHT;
-    const rawWorldWidth = width / this.scale;
-    // On narrow portrait screens, zoom out smoothly so the central island stays visible!
-    if (rawWorldWidth < 760) {
-      this.worldWidth = 760;
-      this.scale = width / this.worldWidth;
-    } else {
-      this.worldWidth = Math.min(1680, rawWorldWidth);
-    }
-
-    this.ctx.setTransform(dpr * this.scale, 0, 0, dpr * this.scale, 0, 0);
+    this.renderer.dispose();
+    this.needsRedraw = true;
   }
 
   public screenToWorld(clientX: number, clientY: number): { x: number; y: number } {
     const rect = this.canvas.getBoundingClientRect();
-    const sx = clientX - rect.left;
-    const sy = clientY - rect.top;
-    // Account for vertical offset if portrait zoomed out
-    const renderedH = WORLD_HEIGHT * this.scale;
-    const offsetY = (this.cssHeight - renderedH) * 0.5;
-    return {
-      x: sx / this.scale,
-      y: (sy - offsetY) / this.scale,
-    };
+    return toWorld(this.view, clientX - rect.left, clientY - rect.top);
   }
 
   private handlePointerDown = (e: PointerEvent): void => {
@@ -254,7 +261,7 @@ export class Engine {
   };
 
   private handleBlurOrHide = (): void => {
-    this.input.reset();
+    this.input.reset(this.worldWidth / 2);
     this.powers.stopContinuousPowers();
   };
 
@@ -286,7 +293,9 @@ export class Engine {
   private loop = (nowMs: number): void => {
     if (this.destroyed) return;
     this.rafId = null;
-    const frameStart = performance.now();
+    if (this.view.dpr !== Math.min(2, window.devicePixelRatio || 1)) {
+      this.updateCanvasMetrics();
+    }
     const rawDt = (nowMs - this.lastTimeMs) / 1000;
     this.lastTimeMs = nowMs;
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
@@ -311,42 +320,26 @@ export class Engine {
       this.emitHudSnapshot(false);
     }
 
-    // Compute camera shake using quadratic trauma^2 feel
-    const shakeMag = this.trauma * this.trauma * 16;
-    const shakeX = (Math.random() * 2 - 1) * shakeMag;
-    const shakeY = (Math.random() * 2 - 1) * shakeMag;
-
-    // Reset DPR transform cleanly for portrait centering if needed
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const renderedH = WORLD_HEIGHT * this.scale;
-    const offsetY = (this.cssHeight - renderedH) * 0.5;
-    this.ctx.setTransform(dpr * this.scale, 0, 0, dpr * this.scale, 0, dpr * offsetY);
-
-    // Fill sky/ocean overhang on very tall portrait screens
-    if (offsetY > 1) {
-      this.ctx.save();
-      this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      this.ctx.fillStyle = this.island.sun.nightFactor > 0.5 ? '#0b1430' : '#1d8cd8';
-      this.ctx.fillRect(0, 0, this.cssWidth, offsetY + 2);
-      this.ctx.fillStyle = this.island.sun.nightFactor > 0.5 ? '#071634' : '#0369a1';
-      this.ctx.fillRect(0, this.cssHeight - offsetY - 2, this.cssWidth, offsetY + 4);
-      this.ctx.restore();
+    if (this.mode !== 'paused' || this.needsRedraw) {
+      const { scale, dpr, offsetX, offsetY } = this.view;
+      const reduced = this.reducedMotion.matches;
+      const amplitude = reduced ? 0 : this.trauma * this.trauma * 16;
+      // Time-based shake stays fixed during pause and consumes no gameplay RNG.
+      const shakeX = Math.sin(this.elapsedSec * 131) * amplitude;
+      const shakeY = Math.cos(this.elapsedSec * 173) * amplitude;
+      this.ctx.setTransform(
+        dpr * scale,
+        0,
+        0,
+        dpr * scale,
+        dpr * (offsetX + shakeX * scale),
+        dpr * (offsetY + shakeY * scale)
+      );
+      this.needsRedraw = false;
+      this.renderer.render(this.ctx, this.view, reduced, this.water);
     }
-
-    this.renderer.render(this.ctx, this.worldWidth, shakeX, shakeY);
-
-    const frameCost = performance.now() - frameStart;
-    if (frameCost >= 8) {
-      // Yield briefly on CPU-bound renderers so browser compositor & input stay silky
-      this.paceTimerId = window.setTimeout(() => {
-        this.paceTimerId = null;
-        if (!this.destroyed) {
-          this.rafId = requestAnimationFrame(this.loop);
-        }
-      }, 16);
-    } else {
-      this.rafId = requestAnimationFrame(this.loop);
-    }
+    // An extra timeout after a busy frame can skip the next refresh altogether.
+    this.rafId = requestAnimationFrame(this.loop);
   };
 
   private emitHudSnapshot(force: boolean): void {

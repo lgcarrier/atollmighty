@@ -1,9 +1,11 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { GameHud } from './components/GameHud';
 import { PauseModal } from './components/PauseModal';
 import { TitleOverlay } from './components/TitleOverlay';
+import { WaterSetting } from './components/WaterSetting';
 import { POWERS } from './game/constants';
 import { Engine } from './game/Engine';
+import { saveWaterPreference, type WaterState } from './game/rendering/water';
 import { GameMode, HudSnapshot, IslandType, PowerType } from './game/types';
 
 function getInitialMode(): GameMode {
@@ -19,6 +21,11 @@ function getInitialMode(): GameMode {
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<Engine | null>(null);
+  const [water, setWater] = useState<WaterState>({
+    requested: 'canvas',
+    backend: 'canvas',
+    status: 'ready',
+  });
 
   const [hud, setHud] = useState<HudSnapshot>(() => ({
     mode: getInitialMode(),
@@ -34,14 +41,12 @@ export default function App() {
     sacrifices: 0,
   }));
 
-  // Mount Canvas Engine once — never tear down canvas when HUD state updates
-  useEffect(() => {
+  // Apply the initial graphics preference before the switch is painted.
+  useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const initialMode = getInitialMode();
-    const engine = new Engine(canvas, initialMode, (snapshot) => {
-      setHud(snapshot);
-    });
+    const engine = new Engine(canvas, initialMode, setHud, setWater);
     engineRef.current = engine;
     engine.start();
 
@@ -106,7 +111,7 @@ export default function App() {
       const mode = modeRef.current;
 
       if (mode === 'title') {
-        if (e.key === 'Enter' || e.key === ' ') {
+        if ((e.key === 'Enter' || e.key === ' ') && !(e.target instanceof HTMLButtonElement)) {
           e.preventDefault();
           handleStart();
         }
@@ -149,6 +154,16 @@ export default function App() {
     handleSelectPower,
   ]);
 
+  const graphics = (
+    <WaterSetting
+      state={water}
+      onChange={(enabled) => {
+        engineRef.current?.setEnhancedWater(enabled);
+        saveWaterPreference(enabled);
+      }}
+    />
+  );
+
   const cursorClass =
     hud.mode !== 'playing'
       ? 'cursor-default'
@@ -166,7 +181,7 @@ export default function App() {
         className={`block h-full w-full ${cursorClass}`}
       />
 
-      {hud.mode === 'title' && <TitleOverlay onStart={handleStart} />}
+      {hud.mode === 'title' && <TitleOverlay onStart={handleStart} graphics={graphics} />}
 
       {hud.mode === 'playing' && (
         <GameHud
@@ -185,6 +200,7 @@ export default function App() {
       {hud.mode === 'paused' && (
         <PauseModal
           hud={hud}
+          graphics={graphics}
           onResume={handleResume}
           onReset={handleResetIsland}
           onReturnTitle={handleReturnTitle}

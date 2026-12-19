@@ -3,12 +3,13 @@ import { HudSnapshot } from '../game/types';
 
 interface PauseModalProps {
   hud: HudSnapshot;
+  graphics: React.ReactNode;
   onResume: () => void;
   onReset: () => void;
   onReturnTitle: () => void;
 }
 
-export function PauseModal({ hud, onResume, onReset, onReturnTitle }: PauseModalProps) {
+export function PauseModal({ hud, graphics, onResume, onReset, onReturnTitle }: PauseModalProps) {
   return (
     <div
       className="fixed inset-0 z-30 flex items-center justify-center bg-[#0d1824]/70 p-4"
@@ -16,7 +17,7 @@ export function PauseModal({ hud, onResume, onReset, onReturnTitle }: PauseModal
       aria-modal="true"
       aria-label="Jeu en pause"
     >
-      <div className="tiki-panel flex w-full max-w-sm flex-col items-center gap-5 rounded-2xl p-6 text-center">
+      <div className="pause-panel tiki-panel flex w-full max-w-sm flex-col items-center gap-4 rounded-2xl p-6 text-center">
         <h2 className="font-display tiki-text-stroke text-3xl font-bold text-[#fde047]">
           Pause
         </h2>
@@ -40,6 +41,7 @@ export function PauseModal({ hud, onResume, onReset, onReturnTitle }: PauseModal
           </div>
         </div>
 
+        {graphics}
         <div className="flex w-full flex-col gap-2.5">
           <button
             type="button"

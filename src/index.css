@@ -63,3 +63,138 @@
   -webkit-text-stroke: 3px #1c1008;
   text-shadow: 0 3px 0 #1c1008;
 }
+
+.power-hint {
+  background: radial-gradient(ellipse, rgb(9 26 50 / 35%), transparent 72%);
+}
+
+/* Keep the beach and draggable sky targets clear on short displays. */
+@media (max-height: 640px), (max-width: 710px) {
+  .game-hud { padding: 4px 8px 7px; }
+  .hud-header .tiki-panel { padding: 2px 6px; gap: 4px; }
+  .hud-header button { height: 29px; padding: 1px 6px; }
+  .power-list { padding: 4px; }
+  .power-list button { padding: 2px 4px; min-width: 48px; }
+  .power-list svg { height: 20px; }
+}
+
+@media (max-height: 590px) and (min-width: 530px), (max-height: 500px) {
+  .power-dock { flex-direction: row-reverse; gap: 6px; }
+  .power-dock > button {
+    width: 74px;
+    height: 44px;
+    padding: 4px 8px;
+    border-width: 2px;
+    border-radius: 10px;
+  }
+  .power-list { max-width: calc(100vw - 98px); }
+  .power-tip, .event-divider { display: none; }
+  .power-hint {
+    position: absolute;
+    top: 22%;
+    left: 5%;
+    width: 90%;
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    column-gap: 12px;
+  }
+}
+
+@media (max-width: 675px) {
+  .population-label { display: none; }
+  .hud-header button { padding-inline: 4px; font-size: 11px; }
+  .hud-header .tiki-panel { padding-inline: 3px; }
+  .power-list {
+    display: grid;
+    grid-template-columns: repeat(10, minmax(42px, 1fr));
+    width: calc(100vw - 16px);
+    gap: 2px;
+    scroll-snap-type: x mandatory;
+  }
+  .power-list > div { display: none; }
+  .power-list button { min-width: 0; padding-inline: 0; scroll-snap-align: start; }
+  .power-list button span:last-child { font-size: 9px; }
+  .power-dock > button { font-size: 10px; padding-inline: 4px; }
+}
+
+@media (min-width: 530px) and (max-width: 675px) and (max-height: 590px) {
+  .power-dock > button { width: 58px; }
+  .power-list { max-width: calc(100vw - 80px); }
+}
+
+/* Portrait phones have room to show all powers in two rows. */
+@media (max-width: 529px) {
+  .hud-header { justify-content: center; gap: 6px; }
+  .hud-header .tiki-panel:first-child { justify-content: center; }
+  .hud-header .tiki-panel:last-child button { width: 36px; }
+}
+
+@media (max-width: 529px) and (min-height: 501px) {
+  .game-hud { padding-block: 10px; }
+  .power-list { grid-template-columns: repeat(5, 1fr); gap: 4px; }
+  .power-list button { min-height: 44px; }
+  .power-list button span:last-child { font-size: 10px; }
+  .power-dock > button { padding-inline: 12px; }
+}
+
+@media (max-width: 529px) and (min-height: 650px) {
+  .hud-header button { height: 38px; padding-inline: 6px; }
+  .power-list button { min-height: 50px; }
+  .power-list svg { height: 24px; }
+}
+
+.title-screen .water-setting { max-width: 304px; }
+.pause-panel .water-setting { background: #543118; }
+.water-setting:hover { background-color: #60391d; }
+.water-track {
+  width: 44px;
+  height: 26px;
+  border: 2px solid #170e09;
+  border-radius: 18px;
+  background: #251710;
+  box-shadow: 0 1px #f7be7a50;
+}
+.water-track::after {
+  content: "";
+  display: block;
+  width: 18px;
+  height: 18px;
+  margin: 2px;
+  border-radius: 50%;
+  background: #d6b385;
+  box-shadow: inset 0 2px #ffffff8f, 0 1px 2px #26180f;
+}
+.water-setting[aria-checked=true] .water-track { background: #df850b; }
+.water-setting[aria-checked=true] .water-track::after {
+  background: #fff5b7;
+  transform: translateX(18px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .water-track::after { transition: transform 140ms ease-out; }
+}
+@media (max-width: 390px), (max-height: 540px) {
+  .pause-panel { padding: 14px; gap: 12px; }
+  .water-setting { padding: 7px 10px; gap: 8px; }
+  .water-setting svg { width: 30px; }
+  #water-label { font-size: 15px; }
+  #water-status { font-size: 11px; }
+}
+@media (max-height: 595px) {
+  .title-screen { padding-block: 12px; }
+  .title-screen > div:first-child { padding-top: 0; gap: 8px; }
+  .title-screen > div:first-child svg { width: min(80vw, 68vh); }
+  .title-screen [data-start] { padding: 6px 30px; font-size: 20px; }
+  .title-screen p { display: none; }
+}
+@media (max-height: 495px) {
+  .pause-panel { gap: 9px; padding: 10px 14px; }
+  .pause-panel h2 { font-size: 22px; line-height: 1.1; }
+  .pause-panel .grid { padding: 4px; }
+  .pause-panel .grid .font-display { font-size: 16px; line-height: 1.2; }
+  .pause-panel > div:last-child { gap: 7px; }
+  .pause-panel > div:last-child button { padding: 5px; line-height: 1.25; }
+}
+@media (max-height: 350px) {
+  .pause-panel .grid { display: none; }
+}

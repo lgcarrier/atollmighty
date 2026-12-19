@@ -30,7 +30,6 @@ export class PowerManager {
     targetY: 480,
     pulse: 0,
   };
-  public screenFlash = 0;
 
   constructor(
     private island: IslandManager,
@@ -91,18 +90,24 @@ export class PowerManager {
     originY = 0
   ): void {
     const groundY = getTerrainHeight(this.island.currentIsland, x, centerX);
-    const hitWater = !isOverLand(this.island.currentIsland, x, centerX) && !this.island.oceanFrozen;
+    const overLand = isOverLand(this.island.currentIsland, x, centerX);
+    const hitWater = !overLand && !this.island.oceanFrozen;
     const strikeY = hitWater ? WATER_LEVEL : Math.min(y + 15, groundY);
 
-    this.entities.spawnLightningBolt(originX, originY, x, strikeY);
-    this.particles.emitSparks(x, strikeY, 22, '#7dd3fc');
+    // Keep sparks on the channel. A submerged target stops at the ice surface.
+    const impactY = overLand || hitWater ? strikeY : Math.min(strikeY, WATER_LEVEL - 5);
+    this.entities.spawnLightningBolt(
+      originX, originY, x, impactY,
+      overLand ? 'land' : hitWater ? 'water' : 'ice'
+    );
+    this.particles.emitSparks(x, impactY, 22, '#7dd3fc');
     this.audio.playThunder();
-    this.screenFlash = 0.22;
     this.callbacks.addTrauma(0.55);
     this.callbacks.addHitstop(0.045);
 
     // Electrify ocean if striking water!
     if (hitWater) {
+      this.island.oceanStrikeX = x;
       this.island.oceanElectrifiedTimer = 1.4;
       this.particles.emitSplash(x, WATER_LEVEL, 1.3);
       for (const guy of this.entities.islanders) {
@@ -240,10 +245,6 @@ export class PowerManager {
   }
 
   public update(dt: number, centerX: number, nowMs: number): void {
-    if (this.screenFlash > 0) {
-      this.screenFlash = Math.max(0, this.screenFlash - dt);
-    }
-
     // Tornado suction physics
     if (this.tornado.active) {
       this.tornado.phase += dt * 15;

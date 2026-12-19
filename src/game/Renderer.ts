@@ -1,36 +1,24 @@
-import { WATER_LEVEL, WORLD_HEIGHT } from './constants';
+import { WATER_LEVEL } from './constants';
 import { EntityManager } from './EntityManager';
 import { InputManager } from './InputManager';
 import { IslandManager } from './IslandManager';
 import { ParticleSystem } from './ParticleSystem';
 import { getTerrainHeight, getVolcanoCrater, isInVolcanoCrater } from './physics';
 import { PowerManager } from './PowerManager';
-import { Cloud, Islander, PalmTree, Shark, TRex } from './types';
+import { Cloud, Islander, Shark, TRex } from './types';
+import { lighting, Lighting, mix, skin } from './rendering/lighting';
+import { drawLightning } from './rendering/lightning';
+import { glow, gradient, Layer, oval } from './rendering/paint';
+import { drawBackOcean, drawCharge, drawWaves, paintIce, ripplePaths } from './rendering/ocean';
+import type { WaterLayer } from './rendering/water';
+import { drawMagma, drawPalm, paintCone, paintShore, palmFronds } from './rendering/island';
+import { drawStarsAndGulls, paintSky } from './rendering/sky';
+import type { Viewport } from './rendering/viewport';
 
 const INK = '#1c120c';
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
-}
-
-function lerpColor(hexA: string, hexB: string, t: number): string {
-  const c = Math.max(0, Math.min(1, t));
-  const a = parseInt(hexA.slice(1), 16);
-  const b = parseInt(hexB.slice(1), 16);
-  const r = Math.round(lerp((a >> 16) & 255, (b >> 16) & 255, c));
-  const g = Math.round(lerp((a >> 8) & 255, (b >> 8) & 255, c));
-  const bl = Math.round(lerp(a & 255, b & 255, c));
-  return `rgb(${r}, ${g}, ${bl})`;
-}
-
-function lerpColorAlpha(hexA: string, hexB: string, t: number, alpha: number): string {
-  const c = Math.max(0, Math.min(1, t));
-  const a = parseInt(hexA.slice(1), 16);
-  const b = parseInt(hexB.slice(1), 16);
-  const r = Math.round(lerp((a >> 16) & 255, (b >> 16) & 255, c));
-  const g = Math.round(lerp((a >> 8) & 255, (b >> 8) & 255, c));
-  const bl = Math.round(lerp(a & 255, b & 255, c));
-  return `rgba(${r}, ${g}, ${bl}, ${alpha})`;
 }
 
 export class Renderer {
@@ -42,46 +30,89 @@ export class Renderer {
     private particles: ParticleSystem
   ) {}
 
+  private readonly fronds = palmFronds();
+  private readonly sky = new Layer();
+  private readonly shore = new Layer();
+  private readonly cone = new Layer();
+  private readonly ice = new Layer();
+  private ripples?: Path2D[];
+
+  public dispose(): void {
+    this.sky.dispose();
+    this.shore.dispose();
+    this.cone.dispose();
+    this.ice.dispose();
+    this.ripples = undefined;
+  }
+
   public render(
     ctx: CanvasRenderingContext2D,
-    worldWidth: number,
-    shakeX: number,
-    shakeY: number
+    view: Viewport,
+    reduced: boolean,
+    water: WaterLayer
   ): void {
+    const { worldWidth, left, right, top, bottom } = view;
     const centerX = worldWidth / 2;
     const t = this.island.waveTime;
-
+    const light = lighting(this.island, centerX);
+    const { sun, key } = light;
+    const density = view.dpr * view.scale;
     ctx.save();
-    ctx.translate(shakeX, shakeY);
 
-    // 1. Sky & Celestial Bodies
-    this.drawSky(ctx, worldWidth, t);
+    // The soft background tolerates a lower pixel density than interactive art.
+    const skyKey = key + '/' + Math.round(sun.x) + '/' + Math.round(sun.y);
+    this.sky.draw(
+      ctx,
+      skyKey,
+      left,
+      top,
+      right - left,
+      WATER_LEVEL + 4 - top,
+      Math.min(density, 1),
+      (c) => paintSky(c, view, light)
+    );
+    drawStarsAndGulls(ctx, worldWidth, light, this.island.stars, t);
     this.drawSunOrMoon(ctx, t);
-    this.drawHorizonIslands(ctx, worldWidth, centerX);
 
     // 2. Clouds (behind volcano peak / high sky)
     for (const cloud of this.entities.clouds) {
-      this.drawCloud(ctx, cloud, t);
+      this.drawCloud(ctx, cloud, t, light);
     }
 
     // 3. Volcano Cone (if on volcano island)
     if (this.island.currentIsland === 'volcano') {
+      this.cone.draw(ctx, key, centerX - 244, 228, 488, 316, density, (c) =>
+        paintCone(c, centerX, light)
+      );
       this.drawVolcanoBackdrop(ctx, centerX, t);
     }
 
     // 4. Back Ocean Layer (behind island shore)
-    this.drawBackOcean(ctx, worldWidth, t);
+    drawBackOcean(ctx, view, light);
 
     // 5. Island Terrain + Craters
-    this.drawIslandTerrain(ctx, worldWidth, centerX);
+    const shoreKey =
+      key +
+      '/' +
+      Math.round(light.shadowLength * 100) +
+      '/' +
+      this.island.palms.map((p) => Number(p.charred)).join('');
+    this.shore.draw(ctx, shoreKey, centerX - 360, 456, 720, 188, density, (c) =>
+      paintShore(c, centerX, this.island, light)
+    );
     this.drawCraters(ctx);
 
     // 6. Island Props: Palm Trees, Tiki Statue, Campfire
     for (const palm of this.island.palms) {
-      this.drawPalmTree(ctx, palm, centerX);
+      drawPalm(ctx, palm, centerX, this.island, light, this.fronds);
     }
     this.drawTikiStatue(ctx, centerX, t);
-    this.drawCampfire(ctx, centerX, t);
+    this.drawCampfire(ctx, light, t);
+
+    // Broad land flashes go behind the actors to preserve their silhouettes.
+    for (const bolt of this.entities.bolts) {
+      if (bolt.surface === 'land') drawLightning(ctx, bolt, reduced);
+    }
 
     // 7. Sharks (behind foreground waves)
     for (const shark of this.entities.sharks) {
@@ -111,11 +142,11 @@ export class Renderer {
     }
 
     for (const guy of this.entities.islanders) {
-      this.drawIslander(ctx, guy, centerX, t);
+      this.drawIslander(ctx, guy, centerX, t, light, reduced);
     }
 
     for (const rex of this.entities.trexes) {
-      this.drawTRex(ctx, rex, t);
+      this.drawTRex(ctx, rex, t, reduced);
     }
 
     for (const swarm of this.entities.bees) {
@@ -145,8 +176,34 @@ export class Renderer {
     }
 
     // 9. Front Ocean / Frozen Ice Sheet / Electrified Ocean
-    this.drawFrontOcean(ctx, worldWidth, t);
+    let foreground = ctx;
+    if (this.island.oceanFrozen) {
+      water.hide();
+      this.ice.draw(
+        ctx,
+        key,
+        left,
+        WATER_LEVEL - 12,
+        right - left,
+        bottom - WATER_LEVEL + 12,
+        density,
+        (c) => paintIce(c, view, light)
+      );
+    } else {
+      const overlay = water.draw(ctx, view, this.island, light, this.entities.sharks, reduced);
+      if (overlay) {
+        foreground = overlay;
+      } else {
+        this.ripples ??= ripplePaths(view);
+        drawWaves(ctx, view, light, this.island, this.entities.sharks, this.ripples);
+      }
+      drawCharge(foreground, view, this.island, reduced);
+    }
+    this.drawForeground(foreground, t, reduced);
+    ctx.restore();
+  }
 
+  private drawForeground(ctx: CanvasRenderingContext2D, t: number, reduced: boolean) {
     // 10. Divine Power Effects (Tornado, Laser, Lightning, Magnet Aura)
     if (this.powers.tornado.strength > 0.02) {
       this.drawTornado(ctx);
@@ -157,74 +214,13 @@ export class Renderer {
     if (this.powers.magnetActive) {
       this.drawMagnetAura(ctx, t);
     }
-    this.drawLightningBolts(ctx);
+    for (const bolt of this.entities.bolts) {
+      if (bolt.surface !== 'land') drawLightning(ctx, bolt, reduced);
+    }
 
     // 11. Particles & Ghosts
     this.drawParticles(ctx);
     this.drawGhosts(ctx);
-
-    // 12. Ambient Night Vignette & Lightning Screen Flash
-    if (this.island.sun.nightFactor > 0.2) {
-      ctx.fillStyle = `rgba(8, 16, 42, ${this.island.sun.nightFactor * 0.24})`;
-      ctx.fillRect(-30, -30, worldWidth + 60, WORLD_HEIGHT + 60);
-    }
-    if (this.island.sun.heatwave) {
-      ctx.fillStyle = `rgba(255, 110, 30, ${0.12 + Math.sin(t * 7) * 0.04})`;
-      ctx.fillRect(-30, -30, worldWidth + 60, WORLD_HEIGHT + 60);
-    }
-    if (this.powers.screenFlash > 0) {
-      ctx.fillStyle = `rgba(240, 250, 255, ${this.powers.screenFlash * 1.8})`;
-      ctx.fillRect(-30, -30, worldWidth + 60, WORLD_HEIGHT + 60);
-    }
-
-    ctx.restore();
-  }
-
-  private drawSky(ctx: CanvasRenderingContext2D, worldWidth: number, t: number): void {
-    const nf = this.island.sun.nightFactor;
-    const isVolcano = this.island.currentIsland === 'volcano';
-    const heat = this.island.sun.heatwave;
-
-    let topDay = isVolcano ? '#36587a' : '#1d8cd8';
-    let midDay = isVolcano ? '#9b6b59' : '#65c9f5';
-    let botDay = isVolcano ? '#e59f71' : '#c6f1ff';
-
-    if (heat) {
-      topDay = '#991b1b';
-      midDay = '#ea580c';
-      botDay = '#fde047';
-    }
-
-    // Sunset transition peak around nf = 0.5
-    const sunsetMix = Math.sin(nf * Math.PI);
-    let top = lerpColor(topDay, '#0b1430', nf);
-    let mid = lerpColor(midDay, '#172954', nf);
-    let bot = lerpColor(botDay, '#243c70', nf);
-
-    if (sunsetMix > 0.05 && !heat) {
-      top = lerpColor(top, '#4c2666', sunsetMix * 0.7);
-      mid = lerpColor(mid, '#db5c4b', sunsetMix * 0.78);
-      bot = lerpColor(bot, '#fbbf24', sunsetMix * 0.8);
-    }
-
-    const grad = ctx.createLinearGradient(0, 0, 0, WATER_LEVEL);
-    grad.addColorStop(0, top);
-    grad.addColorStop(0.58, mid);
-    grad.addColorStop(1, bot);
-    ctx.fillStyle = grad;
-    ctx.fillRect(-40, -40, worldWidth + 80, WATER_LEVEL + 60);
-
-    // Twinkling night stars
-    if (nf > 0.35) {
-      const alpha = Math.min(1, (nf - 0.35) / 0.5);
-      for (const s of this.island.stars) {
-        const twinkle = 0.5 + 0.5 * Math.sin(t * 2.5 + s.phase);
-        ctx.fillStyle = `rgba(255, 252, 230, ${alpha * (0.35 + twinkle * 0.65)})`;
-        ctx.beginPath();
-        ctx.arc(s.x * worldWidth, s.y * WORLD_HEIGHT, s.size, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
   }
 
   private drawSunOrMoon(ctx: CanvasRenderingContext2D, t: number): void {
@@ -244,7 +240,7 @@ export class Renderer {
       ctx.arc(0, 0, sun.radius * 2.2, 0, Math.PI * 2);
       ctx.fill();
 
-      // Crescent cartoon moon
+      // Full moon
       ctx.fillStyle = '#fef9c3';
       ctx.strokeStyle = INK;
       ctx.lineWidth = 2.6;
@@ -257,7 +253,9 @@ export class Renderer {
       ctx.fillStyle = '#e5dea0';
       ctx.beginPath();
       ctx.arc(-10, -8, 6, 0, Math.PI * 2);
+      ctx.moveTo(18, 8);
       ctx.arc(10, 8, 8, 0, Math.PI * 2);
+      ctx.moveTo(10, -12);
       ctx.arc(6, -12, 4, 0, Math.PI * 2);
       ctx.fill();
     } else {
@@ -334,38 +332,18 @@ export class Renderer {
     ctx.restore();
   }
 
-  private drawHorizonIslands(ctx: CanvasRenderingContext2D, worldWidth: number, centerX: number): void {
-    const nf = this.island.sun.nightFactor;
-    ctx.fillStyle = lerpColor('#5aa7c7', '#1c2c52', nf);
-    // Left distant silhouette
-    ctx.beginPath();
-    ctx.moveTo(0, WATER_LEVEL);
-    ctx.quadraticCurveTo(worldWidth * 0.11, WATER_LEVEL - 48, worldWidth * 0.22, WATER_LEVEL);
-    ctx.closePath();
-    ctx.fill();
-
-    // Right distant silhouette
-    ctx.beginPath();
-    ctx.moveTo(worldWidth * 0.78, WATER_LEVEL);
-    ctx.quadraticCurveTo(worldWidth * 0.89, WATER_LEVEL - 60, worldWidth, WATER_LEVEL);
-    ctx.closePath();
-    ctx.fill();
-
-    // Subtle horizon line shimmer
-    ctx.fillStyle = `rgba(255,255,255,${0.18 * (1 - nf * 0.7)})`;
-    ctx.fillRect(0, WATER_LEVEL - 2, worldWidth, 3);
-    void centerX;
-  }
-
-  private drawCloud(ctx: CanvasRenderingContext2D, c: Cloud, t: number): void {
+  private drawCloud(ctx: CanvasRenderingContext2D, c: Cloud, t: number, light: Lighting): void {
     ctx.save();
     ctx.translate(c.x, c.y);
 
-    const flash = c.chargeFlash > 0 ? 0.5 : 0;
+    const { color } = light;
     const baseFill = c.isStorm
-      ? lerpColor('#3f4656', '#fef08a', flash)
-      : lerpColor('#ffffff', '#cbd5e1', this.island.sun.nightFactor * 0.55);
-    const shadeFill = c.isStorm ? '#262b38' : '#dbeafe';
+      ? mix('#3f4656', '#fef08a', Math.min(0.5, c.chargeFlash * 2))
+      : gradient(ctx, -22, 18, [
+          color('#fffefd', '#b1c9f5', '#fff1bc'),
+          color('#fffdfa', '#787abe', '#ffc190'),
+          color('#b5daff', '#544981', '#e57c82'),
+        ]);
 
     const w = c.width * 0.5;
     const h = c.height * 0.5;
@@ -398,14 +376,13 @@ export class Renderer {
     ctx.roundRect(-w * 0.52, h * 0.1, w * 1.06, h * 0.68, h * 0.34);
     ctx.fill();
 
-    // Soft underside shading
-    ctx.fillStyle = shadeFill;
-    ctx.beginPath();
-    ctx.roundRect(-w * 0.46, h * 0.48, w * 0.94, h * 0.28, h * 0.14);
-    ctx.fill();
-
-    // Storm cloud electric icon cue!
-    if (c.isStorm) {
+    if (!c.isStorm) {
+      oval(ctx, -12, -16, 8, 2.2, '#ffffff', 0.63, -0.35);
+    } else {
+      ctx.fillStyle = '#262b38';
+      ctx.beginPath();
+      ctx.roundRect(-w * 0.46, h * 0.48, w * 0.94, h * 0.28, h * 0.14);
+      ctx.fill();
       const pulse = 0.7 + 0.3 * Math.sin(t * 9 + c.id);
       ctx.fillStyle = `rgba(253, 224, 71, ${pulse})`;
       ctx.strokeStyle = INK;
@@ -433,46 +410,7 @@ export class Renderer {
       isInVolcanoCrater('volcano', this.input.pointerX, this.input.pointerY, centerX);
 
     ctx.save();
-    // Volcano mountain body
-    const grad = ctx.createLinearGradient(centerX, crater.y, centerX, WATER_LEVEL);
-    grad.addColorStop(0, '#443532');
-    grad.addColorStop(0.55, '#332826');
-    grad.addColorStop(1, '#241c1a');
-
-    ctx.fillStyle = grad;
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 3.2;
-    ctx.beginPath();
-    ctx.moveTo(centerX - 240, WATER_LEVEL - 12);
-    ctx.quadraticCurveTo(centerX - 115, 360, crater.x - 54, crater.y);
-    ctx.lineTo(crater.x + 54, crater.y);
-    ctx.quadraticCurveTo(centerX + 115, 360, centerX + 240, WATER_LEVEL - 12);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Rocky ridge highlight
-    ctx.fillStyle = 'rgba(255, 220, 190, 0.08)';
-    ctx.beginPath();
-    ctx.moveTo(crater.x - 44, crater.y + 4);
-    ctx.lineTo(crater.x - 8, crater.y + 4);
-    ctx.lineTo(centerX - 60, WATER_LEVEL - 40);
-    ctx.lineTo(centerX - 170, WATER_LEVEL - 25);
-    ctx.closePath();
-    ctx.fill();
-
-    // Glowing magma cracks running down cone
-    const glowAlpha = erupting ? 0.95 : 0.45 + Math.sin(t * 3.2) * 0.15;
-    ctx.strokeStyle = `rgba(255, 105, 20, ${glowAlpha})`;
-    ctx.lineWidth = erupting ? 4.5 : 2.6;
-    ctx.beginPath();
-    ctx.moveTo(crater.x - 16, crater.y + 10);
-    ctx.lineTo(crater.x - 32, crater.y + 62);
-    ctx.lineTo(crater.x - 18, crater.y + 105);
-    ctx.moveTo(crater.x + 18, crater.y + 12);
-    ctx.lineTo(crater.x + 42, crater.y + 72);
-    ctx.lineTo(crater.x + 28, crater.y + 125);
-    ctx.stroke();
+    drawMagma(ctx, centerX, erupting, t);
 
     // Glowing crater mouth & lava pool
     const craterGlow = ctx.createRadialGradient(
@@ -514,116 +452,6 @@ export class Renderer {
     ctx.restore();
   }
 
-  private drawBackOcean(ctx: CanvasRenderingContext2D, worldWidth: number, t: number): void {
-    const nf = this.island.sun.nightFactor;
-    ctx.fillStyle = lerpColor('#0284c7', '#0c2345', nf);
-    ctx.beginPath();
-    ctx.moveTo(-40, WORLD_HEIGHT + 40);
-    for (let x = -40; x <= worldWidth + 40; x += 28) {
-      const y = WATER_LEVEL - 4 + Math.sin(x * 0.018 + t * 2.1) * 4.5;
-      ctx.lineTo(x, y);
-    }
-    ctx.lineTo(worldWidth + 40, WORLD_HEIGHT + 40);
-    ctx.closePath();
-    ctx.fill();
-  }
-
-  private drawIslandTerrain(
-    ctx: CanvasRenderingContext2D,
-    worldWidth: number,
-    centerX: number
-  ): void {
-    const isSand = this.island.currentIsland === 'sand';
-    const span = isSand ? 365 : 395;
-    const startX = Math.max(-20, centerX - span);
-    const endX = Math.min(worldWidth + 20, centerX + span);
-
-    ctx.save();
-    // Main island body fill
-    const grad = ctx.createLinearGradient(0, WATER_LEVEL - 70, 0, WORLD_HEIGHT);
-    if (isSand) {
-      grad.addColorStop(0, '#fcd34d');
-      grad.addColorStop(0.28, '#f59e0b');
-      grad.addColorStop(0.6, '#b45309');
-      grad.addColorStop(1, '#78350f');
-    } else {
-      grad.addColorStop(0, '#574c48');
-      grad.addColorStop(0.32, '#3d3431');
-      grad.addColorStop(0.7, '#292220');
-      grad.addColorStop(1, '#181412');
-    }
-
-    ctx.fillStyle = grad;
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 3.2;
-    ctx.beginPath();
-    ctx.moveTo(startX, WORLD_HEIGHT + 20);
-    for (let x = startX; x <= endX; x += 12) {
-      ctx.lineTo(x, getTerrainHeight(this.island.currentIsland, x, centerX));
-    }
-    ctx.lineTo(endX, WORLD_HEIGHT + 20);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Top turf / sunlit sand rim highlight
-    ctx.strokeStyle = isSand ? '#fef3c7' : '#786d68';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    let started = false;
-    for (let x = startX + 36; x <= endX - 36; x += 10) {
-      const y = getTerrainHeight(this.island.currentIsland, x, centerX) + 3;
-      if (y < WATER_LEVEL - 4) {
-        if (!started) {
-          ctx.moveTo(x, y);
-          started = true;
-        } else {
-          ctx.lineTo(x, y);
-        }
-      }
-    }
-    ctx.stroke();
-
-    // Decorative pebbles / grass tufts
-    if (isSand) {
-      const grassOffsets = [-190, -110, 42, 130, 195];
-      ctx.fillStyle = '#4d7c0f';
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 1.6;
-      for (const ox of grassOffsets) {
-        const gx = centerX + ox;
-        const gy = getTerrainHeight('sand', gx, centerX);
-        ctx.beginPath();
-        ctx.moveTo(gx - 8, gy + 2);
-        ctx.lineTo(gx - 12, gy - 10);
-        ctx.lineTo(gx - 2, gy);
-        ctx.lineTo(gx + 1, gy - 13);
-        ctx.lineTo(gx + 5, gy);
-        ctx.lineTo(gx + 12, gy - 8);
-        ctx.lineTo(gx + 9, gy + 2);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-      }
-    } else {
-      // Glowing ember rocks on volcano shore
-      const rockOffsets = [-165, -45, 72, 145];
-      for (const ox of rockOffsets) {
-        const rx = centerX + ox;
-        const ry = getTerrainHeight('volcano', rx, centerX) + 4;
-        ctx.fillStyle = '#292220';
-        ctx.strokeStyle = INK;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.ellipse(rx, ry, 14, 7, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-      }
-    }
-
-    ctx.restore();
-  }
-
   private drawCraters(ctx: CanvasRenderingContext2D): void {
     for (const c of this.entities.craters) {
       const alpha = Math.min(1, c.life / 2);
@@ -638,72 +466,6 @@ export class Renderer {
       ctx.stroke();
       ctx.restore();
     }
-  }
-
-  private drawPalmTree(ctx: CanvasRenderingContext2D, palm: PalmTree, centerX: number): void {
-    const crown = this.island.getPalmCrownPosition(palm, centerX);
-    const midX = (crown.baseX + crown.x) * 0.5 + palm.lean * 22;
-    const midY = (crown.baseY + crown.y) * 0.5;
-
-    ctx.save();
-    // Curved segmented trunk
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 17;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(crown.baseX, crown.baseY + 4);
-    ctx.quadraticCurveTo(midX, midY, crown.x, crown.y);
-    ctx.stroke();
-
-    ctx.strokeStyle = palm.charred ? '#292524' : '#9a5b2c';
-    ctx.lineWidth = 11.5;
-    ctx.beginPath();
-    ctx.moveTo(crown.baseX, crown.baseY + 4);
-    ctx.quadraticCurveTo(midX, midY, crown.x, crown.y);
-    ctx.stroke();
-
-    // Hanging coconuts
-    if (!palm.charred && palm.coconuts > 0) {
-      const cocoOffsets = [
-        [-9, 8],
-        [9, 9],
-        [0, 14],
-      ];
-      ctx.fillStyle = '#5c3317';
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 2;
-      for (let i = 0; i < palm.coconuts; i++) {
-        const [ox, oy] = cocoOffsets[i];
-        ctx.beginPath();
-        ctx.arc(crown.x + ox, crown.y + oy, 7.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-      }
-    }
-
-    // Lush palm fronds (unless charred)
-    if (!palm.charred) {
-      const frondAngles = [-2.55, -2.0, -1.25, -0.55, 0.05, 0.55];
-      for (let i = 0; i < frondAngles.length; i++) {
-        const a = frondAngles[i] + palm.swayOffset * 0.006;
-        const len = i % 2 === 0 ? 58 : 48;
-        ctx.save();
-        ctx.translate(crown.x, crown.y);
-        ctx.rotate(a);
-        ctx.fillStyle = palm.burning ? '#d97706' : i % 2 === 0 ? '#16a34a' : '#22c55e';
-        ctx.strokeStyle = INK;
-        ctx.lineWidth = 2.2;
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.quadraticCurveTo(len * 0.52, -16, len, 6);
-        ctx.quadraticCurveTo(len * 0.5, 4, 0, 5);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-        ctx.restore();
-      }
-    }
-    ctx.restore();
   }
 
   private drawTikiStatue(ctx: CanvasRenderingContext2D, centerX: number, t: number): void {
@@ -756,6 +518,7 @@ export class Renderer {
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.ellipse(-9, -52, 6.5, 5, -0.15, 0, Math.PI * 2);
+    ctx.moveTo(9 + 6.5 * Math.cos(0.15), -52 + 6.5 * Math.sin(0.15));
     ctx.ellipse(9, -52, 6.5, 5, 0.15, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
@@ -785,20 +548,27 @@ export class Renderer {
     ctx.restore();
   }
 
-  private drawCampfire(ctx: CanvasRenderingContext2D, centerX: number, t: number): void {
-    const pos = this.island.getCampfirePosition(centerX);
+  private drawCampfire(ctx: CanvasRenderingContext2D, light: Lighting, t: number): void {
+    const { fire, flame, night } = light;
     ctx.save();
-    ctx.translate(pos.x, pos.y + 2);
-
-    // Warm night firelight aura
-    if (this.island.campfire.lit) {
-      const aura = ctx.createRadialGradient(0, -12, 4, 0, -12, 76);
-      aura.addColorStop(0, 'rgba(255, 160, 40, 0.42)');
-      aura.addColorStop(1, 'rgba(255, 120, 20, 0)');
-      ctx.fillStyle = aura;
-      ctx.beginPath();
-      ctx.arc(0, -12, 76, 0, Math.PI * 2);
-      ctx.fill();
+    ctx.translate(fire.x, fire.y + 2);
+    if (flame) {
+      glow(ctx, 0, -2, 99, '#ff932b', flame * (0.3 + night * 0.67), 0.57);
+      glow(ctx, 0, -2, 66, '#fff998', 0.68 * flame, 0.4);
+      glow(ctx, 0, -24, 103, '#ff8538', night * 0.65 * flame);
+      glow(ctx, 0, -17, 43, '#fffb8d', 0.51 * flame);
+      for (let i = 0; i < 7; i++) {
+        const phase = (t * 0.81 + i * 0.14) % 1;
+        oval(
+          ctx,
+          13 * Math.sin(7 * i + phase * 3),
+          -31 - phase * 46,
+          2 - phase,
+          2.6 - phase,
+          '#ffdf69',
+          1 - phase
+        );
+      }
     }
 
     // Crossed logs
@@ -857,7 +627,9 @@ export class Renderer {
     ctx: CanvasRenderingContext2D,
     guy: Islander,
     centerX: number,
-    t: number
+    t: number,
+    light: Lighting,
+    reduced: boolean
   ): void {
     ctx.save();
 
@@ -910,8 +682,7 @@ export class Renderer {
     ctx.scale(guy.facing * guy.scale * guy.squashX, guy.scale * guy.squashY);
 
     // Electrocuted X-ray blinking skeleton!
-    const showSkeleton =
-      guy.state === 'ELECTROCUTED' && Math.floor(t * 24) % 2 === 0;
+    const showSkeleton = guy.state === 'ELECTROCUTED' && (reduced || Math.floor(t * 24) % 2 === 0);
 
     if (showSkeleton) {
       ctx.fillStyle = '#0f172a';
@@ -997,13 +768,7 @@ export class Renderer {
     ctx.stroke();
 
     // Cute rounded cartoon body + head capsule
-    const bodyColor =
-      guy.hitFlash > 0
-        ? '#ffffff'
-        : guy.state === 'BURNING'
-          ? '#fb923c'
-          : guy.skinColor;
-    ctx.fillStyle = bodyColor;
+    ctx.fillStyle = skin(ctx, guy, light);
     ctx.strokeStyle = INK;
     ctx.lineWidth = 2.6;
     ctx.beginPath();
@@ -1166,6 +931,7 @@ export class Renderer {
       ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.arc(-2.5, eyeY, eyeR, 0, Math.PI * 2);
+      ctx.moveTo(6.5 + eyeR, eyeY);
       ctx.arc(6.5, eyeY, eyeR, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
@@ -1293,7 +1059,7 @@ export class Renderer {
     ctx.restore();
   }
 
-  private drawTRex(ctx: CanvasRenderingContext2D, rex: TRex, t: number): void {
+  private drawTRex(ctx: CanvasRenderingContext2D, rex: TRex, t: number, reduced: boolean): void {
     ctx.save();
     ctx.translate(rex.x, rex.y);
     ctx.scale(rex.facing, 1);
@@ -1301,7 +1067,7 @@ export class Renderer {
     const step = Math.sin(rex.walkCycle) * 10;
     const chompOpen = rex.chompTimer > 0 ? 0.42 : 0.08 + Math.sin(t * 5) * 0.04;
     const bodyFill =
-      rex.hitFlash > 0 || (rex.shockTimer > 0 && Math.floor(t * 20) % 2 === 0)
+      rex.hitFlash > 0 || (rex.shockTimer > 0 && (reduced || Math.floor(t * 20) % 2 === 0))
         ? '#fef08a'
         : '#15803d';
 
@@ -1460,80 +1226,6 @@ export class Renderer {
     ctx.restore();
   }
 
-  private drawFrontOcean(ctx: CanvasRenderingContext2D, worldWidth: number, t: number): void {
-    const nf = this.island.sun.nightFactor;
-
-    if (this.island.oceanFrozen) {
-      // Glossy cartoon frozen ice crust!
-      const grad = ctx.createLinearGradient(0, WATER_LEVEL - 4, 0, WORLD_HEIGHT);
-      grad.addColorStop(0, '#cffafe');
-      grad.addColorStop(0.18, '#67e8f9');
-      grad.addColorStop(1, '#0e7490');
-      ctx.fillStyle = grad;
-      ctx.fillRect(-40, WATER_LEVEL - 3, worldWidth + 80, WORLD_HEIGHT - WATER_LEVEL + 40);
-
-      // Thick ice sheet top rim
-      ctx.fillStyle = '#ecfeff';
-      ctx.strokeStyle = '#0891b2';
-      ctx.lineWidth = 2.5;
-      ctx.fillRect(-40, WATER_LEVEL - 6, worldWidth + 80, 14);
-      ctx.beginPath();
-      ctx.moveTo(-40, WATER_LEVEL - 6);
-      ctx.lineTo(worldWidth + 40, WATER_LEVEL - 6);
-      ctx.moveTo(-40, WATER_LEVEL + 8);
-      ctx.lineTo(worldWidth + 40, WATER_LEVEL + 8);
-      ctx.stroke();
-      return;
-    }
-
-    // Translucent layered tropical water
-    const grad = ctx.createLinearGradient(0, WATER_LEVEL, 0, WORLD_HEIGHT);
-    grad.addColorStop(0, lerpColorAlpha('#0ea5e9', '#123163', nf, 0.76));
-    grad.addColorStop(0.45, lerpColorAlpha('#0284c7', '#0c234a', nf, 0.86));
-    grad.addColorStop(1, lerpColorAlpha('#075985', '#061530', nf, 0.95));
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.moveTo(-40, WORLD_HEIGHT + 40);
-    for (let x = -40; x <= worldWidth + 40; x += 24) {
-      const y = WATER_LEVEL + Math.sin(x * 0.024 - t * 2.8) * 5.5;
-      ctx.lineTo(x, y);
-    }
-    ctx.lineTo(worldWidth + 40, WORLD_HEIGHT + 40);
-    ctx.closePath();
-    ctx.fill();
-
-    // Subtle sunlit underwater wave bands
-    ctx.strokeStyle = lerpColorAlpha('#7dd3fc', '#38bdf8', nf, 0.22);
-    ctx.lineWidth = 3;
-    for (let row = 0; row < 2; row++) {
-      ctx.beginPath();
-      const baseY = WATER_LEVEL + 32 + row * 44;
-      for (let x = 20; x < worldWidth - 20; x += 150) {
-        const shift = ((t * (18 + row * 10) + x) % (worldWidth + 80)) - 40;
-        ctx.moveTo(shift, baseY);
-        ctx.quadraticCurveTo(shift + 32, baseY - 5, shift + 64, baseY);
-      }
-      ctx.stroke();
-    }
-
-    // Bright seafoam crest line
-    ctx.strokeStyle =
-      this.island.oceanElectrifiedTimer > 0
-        ? '#fef08a'
-        : lerpColorAlpha('#e0f7ff', '#94c5eb', nf, 0.86);
-    ctx.lineWidth = this.island.oceanElectrifiedTimer > 0 ? 4 : 3.2;
-    ctx.beginPath();
-    for (let x = -40; x <= worldWidth + 40; x += 24) {
-      const y =
-        WATER_LEVEL +
-        Math.sin(x * 0.024 - t * 2.8) * 5.5 +
-        (this.island.oceanElectrifiedTimer > 0 ? (Math.random() - 0.5) * 8 : 0);
-      if (x === -40) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-  }
-
   private drawTornado(ctx: CanvasRenderingContext2D): void {
     const tor = this.powers.tornado;
     ctx.save();
@@ -1601,27 +1293,6 @@ export class Renderer {
     ctx.restore();
   }
 
-  private drawLightningBolts(ctx: CanvasRenderingContext2D): void {
-    for (const bolt of this.entities.bolts) {
-      const alpha = bolt.life / bolt.maxLife;
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.lineJoin = 'round';
-      ctx.lineCap = 'round';
-
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 10;
-      ctx.beginPath();
-      bolt.points.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-      ctx.stroke();
-
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 3.5;
-      ctx.stroke();
-      ctx.restore();
-    }
-  }
-
   private drawParticles(ctx: CanvasRenderingContext2D): void {
     const pool = this.particles.pool;
     for (let i = 0; i < pool.length; i++) {
@@ -1633,7 +1304,22 @@ export class Renderer {
 
       ctx.save();
       ctx.globalAlpha = p.alpha;
-      if (p.kind === 'ripple') {
+      if ((p.kind === 'smoke' || p.kind === 'steam') && size > 4) {
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.angle);
+        glow(ctx, 0, 0, size * 1.65, p.kind === 'smoke' ? '#443049' : '#fff9cf', 0.68, 0.89);
+        for (let j = 0; j < 4; j++) {
+          oval(
+            ctx,
+            0.58 * size * Math.cos(j * 1.58),
+            0.47 * size * Math.sin(j * 1.58),
+            size * 0.57,
+            size * 0.53,
+            p.color,
+            0.32
+          );
+        }
+      } else if (p.kind === 'ripple') {
         ctx.strokeStyle = p.color;
         ctx.lineWidth = 2.5;
         ctx.beginPath();

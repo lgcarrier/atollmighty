@@ -37,9 +37,9 @@ export function GameHud({
   const currentPowerMeta = POWERS.find((p) => p.id === hud.power) ?? POWERS[0];
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-3 sm:p-4">
+    <div className="game-hud pointer-events-none fixed inset-0 z-10 flex flex-col justify-between p-3 sm:p-4">
       {/* Top Perimeter Clusters */}
-      <div className="flex flex-wrap items-start justify-between gap-2">
+      <div className="hud-header flex flex-wrap items-start justify-between gap-2">
         {/* Top-Left Cluster: Population + Spawn + Island Switcher */}
         <div className="pointer-events-auto tiki-panel flex flex-wrap items-center gap-2 rounded-xl px-3 py-2">
           {/* Population readout */}
@@ -50,7 +50,7 @@ export function GameHud({
             >
               {hud.population}
             </span>
-            <span className="text-[11px] font-bold tracking-wider text-[#f3d9b1] uppercase">
+            <span className="population-label text-[11px] font-bold tracking-wider text-[#f3d9b1] uppercase">
               Insulaires
             </span>
           </div>
@@ -168,35 +168,37 @@ export function GameHud({
       <div className="flex flex-col items-center gap-1.5">
         {/* Contextual single-line active power / world event clue */}
         <div
-          className="text-center text-xs font-semibold text-[#fff8eb]"
+          className="power-hint text-center text-xs font-semibold text-[#fff8eb]"
           style={{ textShadow: '0 2px 4px rgba(12, 18, 28, 0.95)' }}
           data-testid="active-power-hint"
         >
-          <span className="font-display text-sm text-[#fde047]">{currentPowerMeta.label}</span>
-          <span className="mx-1.5 opacity-70">·</span>
-          <span>{currentPowerMeta.shortHint}</span>
+          <span className={dockOpen ? 'power-tip' : 'power-help'}>
+            <span className="font-display text-sm text-[#fde047]">{currentPowerMeta.label}</span>
+            <span className="mx-1.5 opacity-70">·</span>
+            <span>{currentPowerMeta.shortHint}</span>
+          </span>
           {hud.zeroGravity && (
             <>
-              <span className="mx-1.5 opacity-70">·</span>
+              <span className="event-divider mx-1.5 opacity-70">·</span>
               <span className="text-[#d8b4fe]">Gravité Zéro active</span>
             </>
           )}
           {hud.heatwave && (
             <>
-              <span className="mx-1.5 opacity-70">·</span>
+              <span className="event-divider mx-1.5 opacity-70">·</span>
               <span className="text-[#fdba74]">Canicule !</span>
             </>
           )}
           {hud.erupting && (
             <>
-              <span className="mx-1.5 opacity-70">·</span>
+              <span className="event-divider mx-1.5 opacity-70">·</span>
               <span className="text-[#fca5a5]">Éruption volcanique !</span>
             </>
           )}
         </div>
 
         {/* Dock toggle handle + main bar */}
-        <div className="pointer-events-auto flex max-w-full flex-col items-center">
+        <div className="power-dock pointer-events-auto flex max-w-full flex-col items-center">
           <button
             type="button"
             tabIndex={-1}
@@ -212,7 +214,7 @@ export function GameHud({
           </button>
 
           {dockOpen && (
-            <div className="tiki-panel flex max-w-[96vw] items-center gap-1.5 overflow-x-auto rounded-2xl px-2.5 py-2">
+            <div className="power-list tiki-panel flex max-w-[96vw] items-center gap-1.5 overflow-x-auto rounded-2xl px-2.5 py-2">
               {POWERS.map((p) => {
                 const active = hud.power === p.id;
                 return (

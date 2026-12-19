@@ -42,8 +42,8 @@ export class InputManager {
     private audio: AudioManager
   ) {}
 
-  public reset(): void {
-    this.releaseGrab(640, false);
+  public reset(centerX: number): void {
+    this.releaseGrab(centerX, false);
     this.pointerDown = false;
     this.powers.stopContinuousPowers();
     this.samples = [];

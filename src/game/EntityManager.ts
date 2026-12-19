@@ -85,13 +85,33 @@ export class EntityManager {
     this.initSharks(worldWidth);
   }
 
+  public recenter(delta: number, widthRatio: number): void {
+    // Keep the floating clouds in view even when rotating from ultrawide.
+    for (const cloud of this.clouds) cloud.x *= widthRatio;
+    for (const group of [
+      this.islanders, this.trexes, this.bees, this.sharks,
+      this.coconuts, this.lavaRocks, this.meteors, this.craters, this.ghosts,
+    ]) {
+      for (const entity of group) entity.x += delta;
+    }
+    for (const bolt of this.bolts) {
+      for (const point of bolt.points) point.x += delta;
+    }
+  }
+
   private spawnInitialIslanders(centerX: number): void {
-    const offsets = [-130, -65, 5, 72, 138];
+    // Leave the fire and tiki exposed, with an open lane for the first walker.
+    const offsets = this.island.currentIsland === 'sand'
+      ? [-130, -69, 14, 55, 210]
+      : [-165, -60, 5, 80, 135];
     for (let i = 0; i < INITIAL_ISLANDERS; i++) {
       const x = centerX + offsets[i % offsets.length];
       const y = getTerrainHeight(this.island.currentIsland, x, centerX) - 18;
       const guy = createIslander(x, y, false);
-      if (i === 0) setIslanderState(guy, 'WALKING', 2.4);
+      if (i === 0) {
+        guy.facing = -1;
+        setIslanderState(guy, 'WALKING', 2.4);
+      }
       if (i === 2) setIslanderState(guy, 'INTERACTING', 4.0, 'dancing');
       if (i === 3) setIslanderState(guy, 'INTERACTING', 4.0, 'praying');
       this.islanders.push(guy);
@@ -100,7 +120,7 @@ export class EntityManager {
 
   private spawnInitialClouds(worldWidth: number): void {
     const positions = [
-      { x: worldWidth * 0.25, y: 120, vx: 12 },
+      { x: Math.max(238, worldWidth * 0.25), y: 120, vx: 12 },
       { x: worldWidth * 0.56, y: 95, vx: -10 },
       { x: worldWidth * 0.78, y: 138, vx: 9 },
     ];
@@ -235,7 +255,10 @@ export class EntityManager {
     return false;
   }
 
-  public spawnLightningBolt(x1: number, y1: number, x2: number, y2: number, color = '#e0f2fe'): void {
+  public spawnLightningBolt(
+    x1: number, y1: number, x2: number, y2: number,
+    surface: LightningBolt['surface']
+  ): void {
     const steps = 10;
     const pts = [{ x: x1, y: y1 }];
     for (let i = 1; i < steps; i++) {
@@ -247,7 +270,7 @@ export class EntityManager {
       });
     }
     pts.push({ x: x2, y: y2 });
-    this.bolts.push({ points: pts, life: 0.24, maxLife: 0.24, color });
+    this.bolts.push({ points: pts, life: 0.24, maxLife: 0.24, surface });
   }
 
   public spawnTRex(centerX: number): void {

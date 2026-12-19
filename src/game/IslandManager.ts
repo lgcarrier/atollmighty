@@ -35,6 +35,7 @@ export class IslandManager {
   public oceanFrozen = false;
   public freezeTimer = 0;
   public oceanElectrifiedTimer = 0;
+  public oceanStrikeX = 0;
   public waveTime = 0;
   public stars: Star[] = [];
 
@@ -60,6 +61,7 @@ export class IslandManager {
     this.oceanFrozen = false;
     this.freezeTimer = 0;
     this.oceanElectrifiedTimer = 0;
+    this.oceanStrikeX = 0;
     this.volcano = {
       erupting: false,
       eruptionTimer: 0,

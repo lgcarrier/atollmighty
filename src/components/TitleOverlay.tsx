@@ -2,11 +2,12 @@ import React from 'react';
 
 interface TitleOverlayProps {
   onStart: () => void;
+  graphics: React.ReactNode;
 }
 
-export function TitleOverlay({ onStart }: TitleOverlayProps) {
+export function TitleOverlay({ onStart, graphics }: TitleOverlayProps) {
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-between px-4 py-8 sm:py-10">
+    <div className="title-screen pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-between px-4 pt-8 pb-5 sm:pt-10">
       {/* Upper sky negative-space carved Tiki title lockup + single primary Start CTA */}
       <div className="flex flex-col items-center gap-5 pt-2 sm:pt-4">
         <svg
@@ -89,13 +90,19 @@ export function TitleOverlay({ onStart }: TitleOverlayProps) {
         </button>
       </div>
 
-      {/* Single flat borderless bottom control hint line */}
-      <p
-        className="text-center text-xs font-semibold tracking-wide text-[#fff8eb] sm:text-sm"
-        style={{ textShadow: '0 2px 4px rgba(10, 18, 28, 0.92)' }}
-      >
-        Glisser : Attraper &amp; Lancer · Double-clic : Écraser · Nuages : Fusionner Orage · 1-9 : Pouvoirs · Espace : Jouer
-      </p>
+      <div className="flex w-full flex-col items-center gap-4">
+        {graphics}
+        <p
+          className="text-center text-xs font-semibold tracking-wide text-[#fff8eb] sm:text-sm"
+          style={{ textShadow: '0 2px 4px rgba(10, 18, 28, 0.92)' }}
+        >
+          Glissez pour lancer ·{' '}
+          <span className="pointer-coarse:hidden">Double-cliquez pour écraser</span>
+          <span className="hidden pointer-coarse:inline">Touchez deux fois pour écraser</span>
+          {' '}· Fusionnez les nuages pour créer un orage
+          <span className="pointer-coarse:hidden"> · 1 à 9 pour les pouvoirs · Espace pour jouer</span>
+        </p>
+      </div>
     </div>
   );
 }

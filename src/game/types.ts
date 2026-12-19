@@ -188,7 +188,7 @@ export interface LightningBolt {
   points: Vec2[];
   life: number;
   maxLife: number;
-  color: string;
+  surface: 'land' | 'water' | 'ice';
 }
 
 export interface Ghost {
