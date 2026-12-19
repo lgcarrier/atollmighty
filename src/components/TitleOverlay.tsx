@@ -14,7 +14,7 @@ export function TitleOverlay({ onStart, graphics }: TitleOverlayProps) {
           viewBox="0 0 560 156"
           className="h-auto w-[min(90vw,500px)] drop-shadow-[0_7px_0_rgba(24,12,4,0.68)]"
           role="img"
-          aria-label="Pocket God — Sandbox Divin"
+          aria-label="Atollmighty — Sandbox Divin 2D"
         >
           {/* Carved wooden totem banner plaque */}
           <path
@@ -52,14 +52,16 @@ export function TitleOverlay({ onStart, graphics }: TitleOverlayProps) {
             textAnchor="middle"
             fontFamily="Fredoka, system-ui, sans-serif"
             fontWeight="700"
-            fontSize="62"
+            fontSize="59"
+            textLength="406"
+            lengthAdjust="spacingAndGlyphs"
             letterSpacing="2"
             fill="#fde047"
             stroke="#1c1008"
             strokeWidth="10"
             paintOrder="stroke fill"
           >
-            POCKET GOD
+            ATOLLMIGHTY
           </text>
 
           {/* Compact subtitle */}

@@ -1,4 +1,4 @@
-# Phase 5 · Enhanced water and reflections
+# Atollmighty · Enhanced water and reflections
 
 **Graphismes améliorés** is on by default. On supported devices it adds moving island reflections, richer light trails and a more textured surface. Toggle it on the title screen or during pause to compare the same moment. The setting takes effect without reloading the page, restarting the island or resuming play.
 

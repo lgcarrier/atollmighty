@@ -1,4 +1,4 @@
-# Sandbox Divin graphics upgrade
+# Atollmighty · Graphics upgrade
 
 Phases 1–4 of the visual study are integrated into the game. The reference is the original build `fa700bd` and its Canvas 2D prototype, reviewed on 19 December 2026 UTC. The game keeps its ink outlines, animated characters, two islands and French controls. [Phase 5](WATER-PROTOTYPE.md) adds optional Three.js water and compares it with the Canvas 2D surface described here.
 

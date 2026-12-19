@@ -177,7 +177,7 @@ export default function App() {
       <canvas
         ref={canvasRef}
         data-testid="game-canvas"
-        aria-label="Aire de jeu Pocket God"
+        aria-label="Aire de jeu Atollmighty"
         className={`block h-full w-full ${cursorClass}`}
       />
 

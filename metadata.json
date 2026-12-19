@@ -1,6 +1,6 @@
 {
-  "name": "Pocket God — Sandbox Divin 2D",
-  "description": "Jeu bac à sable 2D inspiré de Pocket God : manipulez des insulaires, déclenchez des pouvoirs divins, fusionnez des nuages d'orage et réveillez le volcan.",
+  "name": "Atollmighty — Sandbox Divin 2D",
+  "description": "Dans Atollmighty, fusionnez les nuages pour déclencher un orage, réveillez le volcan ou laissez les insulaires profiter du soleil.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
